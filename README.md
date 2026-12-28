@@ -10,6 +10,10 @@ window is.
 | `glint show boat` | `glint show castle` |
 | ![A spinning steel ball between two hands](docs/spin.gif) | ![A BMW E30 M3 poster drawing itself](docs/bmw.gif) |
 | `glint show spin` | `glint show bmw` |
+| ![A towering cloud in evening light](docs/cloud.gif) | ![An ink plum tree growing and blooming](docs/blossom.gif) |
+| `glint show cloud` | `glint show blossom` |
+| ![A black cat watching a firefly](docs/cat.gif) | |
+| `glint show cat` | |
 
 ## Install
 
@@ -192,6 +196,8 @@ change over time, `spin.py` for 3D, and `bmw.py` for a layout that adapts.
 
 All reference pictures are from Pinterest. The scenes were drawn in code after
 them. If one is yours, please get in touch so it can be credited.
+
+`cat` is based on a drawing signed SERAMARS.
 
 `bmw` is fan art. BMW, the BMW logo and M are trademarks of BMW AG, which has
 nothing to do with this project.
