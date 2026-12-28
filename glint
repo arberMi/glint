@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""glint - animated ASCII art for your terminal."""
+import argparse
+import importlib
+import os
+import pkgutil
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import engine
+import scenes
+
+
+def replay(args):
+    """The command that plays the same scene, with the same options, in place."""
+    command = [sys.executable, os.path.realpath(__file__), "show", args.scene, "--here",
+               "--fps", str(args.fps), "--speed", str(args.speed)]
+    if args.match:
+        command.append("--match")
+    if getattr(args, "seconds", None) is not None:
+        command += ["--seconds", str(args.seconds)]
+    return command
+
+
+def borderless(args):
+    """Play in a foot window without padding. Return False if that can't be done.
+
+    Programs can't draw in a terminal's padding, and foot can't change it on an
+    open window, so the scene gets a window of its own.
+    """
+    if not (os.environ.get("TERM", "").startswith("foot") and os.environ.get("WAYLAND_DISPLAY")
+            and sys.stdout.isatty() and shutil.which("foot")):
+        return False
+    foot = ["foot", "--app-id=glint", "--title=glint", "--log-level=error", "-o", "pad=0x0"]
+    try:
+        return subprocess.call(foot + replay(args)) != 230  # 230: foot itself failed
+    except KeyboardInterrupt:
+        return True
+
+
+def wallpaper_grade():
+    import palette
+    path = palette.find()
+    if not path:
+        sys.exit(f"glint: no wallpaper colors found. Have matugen or pywal write {palette.OWN}")
+    try:
+        return palette.Grade(path)
+    except (OSError, ValueError) as error:
+        sys.exit(f"glint: can't read colors from {path}: {error}")
+
+
+def positive(text):
+    value = float(text)
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value
+
+
+def grid(text):
+    found = re.fullmatch(r"(\d+)x(\d+)", text)
+    if not found or not (1 <= int(found[1]) <= 400 and 1 <= int(found[2]) <= 200):
+        raise argparse.ArgumentTypeError("use COLUMNSxROWS, like 120x40 (at most 400x200)")
+    return int(found[1]), int(found[2])
+
+
+def main():
+    names = sorted(m.name for m in pkgutil.iter_modules(scenes.__path__))
+    parser = argparse.ArgumentParser(prog="glint", description="Animated ASCII art for your terminal.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def command(name, about, fps, choices=names):
+        p = sub.add_parser(name, help=about, description=about)
+        p.add_argument("scene", choices=choices)
+        p.add_argument("--match", action="store_true", help="recolor to match your wallpaper (matugen or pywal)")
+        p.add_argument("--fps", type=positive, default=fps)
+        return p
+
+    show = command("show", "play a scene (q or Ctrl+C quits)", 20)
+    show.add_argument("--speed", type=positive, default=1, help="2 is twice as fast")
+    show.add_argument("--seconds", type=positive, help="stop after this long")
+    show.add_argument("--here", action="store_true", help="play in this window, even if the terminal has padding")
+
+    wall = command("wallpaper", "run a scene as your live wallpaper ('stop' ends it)", 10, names + ["stop"])
+    wall.add_argument("--speed", type=positive, default=1, help="2 is twice as fast")
+    wall.add_argument("--output", help="only this monitor, like eDP-1")
+    wall.add_argument("--font-size", type=positive, default=11, help="smaller means more detail, and more work")
+
+    rec = command("record", "save a scene as a video or GIF", 20)
+    rec.add_argument("-o", "--output", type=Path, help="file to write, ending in .mp4 or .gif")
+    rec.add_argument("--size", type=grid, default=(120, 40), help="COLUMNSxROWS (default 120x40)")
+    rec.add_argument("--seconds", type=positive, help="length of the recording")
+    rec.add_argument("--speed", type=positive, help="2 is twice as fast")
+    rec.add_argument("--font", help="font name or file")
+    rec.add_argument("--font-size", type=positive, default=16)
+
+    sub.add_parser("list", help="list the scenes")
+    args = parser.parse_args()
+
+    if args.command == "list":
+        for name in names:
+            print(f"{name:12} {importlib.import_module('scenes.' + name).ABOUT}")
+        return
+    if args.command == "wallpaper" and args.scene == "stop":
+        import wallpaper
+        print("wallpaper stopped" if wallpaper.stop() else "no glint wallpaper is running")
+        return
+
+    grade = wallpaper_grade() if args.match else None
+    if args.command == "wallpaper":
+        import wallpaper
+        shown = wallpaper.start(replay(args), args.output, args.font_size)
+        print(f"{args.scene} is now your wallpaper on {', '.join(shown)}. Stop it with: glint wallpaper stop")
+        return
+    if args.command == "show" and not args.here and borderless(args):
+        return
+    module = importlib.import_module("scenes." + args.scene)
+    if args.command == "record":
+        import record
+        seconds, speed = getattr(module, "RECORD", (10, 1))
+        record.record(module.Scene, args.scene, args.output, args.size, args.seconds or seconds, args.fps,
+                      args.speed or speed, grade, args.font, round(args.font_size))
+        return
+    pace = None
+    if os.environ.get("GLINT_OUTPUT"):  # running as the wallpaper
+        import wallpaper
+        pace = wallpaper.pace
+    engine.play(module.Scene, args.fps, args.seconds, args.speed, grade, pace)
+
+
+if __name__ == "__main__":
+    main()
