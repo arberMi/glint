@@ -1,4 +1,4 @@
-# glint
+<h1 align="center"><img src="docs/title.gif" alt="glint" width="900"></h1>
 
 Animated ASCII art for your terminal, and for your desktop. Every scene is drawn
 live with plain characters and color, and fits itself to whatever size your
@@ -41,6 +41,7 @@ been tested on Hyprland.
 ## Use
 
 ```sh
+glint                           # the title, live: point at its letters
 glint list                      # what is there
 glint show castle               # play a scene; q or Ctrl+C quits
 glint show castle --speed 3     # three times as fast
@@ -55,12 +56,14 @@ window you are in.
 
 ### Play with the mouse
 
-Three scenes notice your mouse, in a terminal and as a live wallpaper:
+Four scenes notice your mouse, in a terminal and as a live wallpaper:
 
 - `dragon` flies to it. Click, and the next background floods in from there:
   paper, sunrise, moonlight, bamboo and waves.
 - `koi` swim to it and circle there. Click to startle them and change the pond:
   lilies, autumn, night, shallows and ink.
+- `title` is the big GLINT above. The letter under the mouse fills with color,
+  and goes back to steel when you move on.
 - `cat` watches a firefly that follows it. Click to repaint the wall.
 
 Leave the mouse alone for a while and the dragon goes back to rest, the

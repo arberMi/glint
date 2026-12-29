@@ -99,7 +99,8 @@ def main():
     rec.add_argument("--font-size", type=positive, default=16)
 
     sub.add_parser("list", help="list the scenes")
-    args = parser.parse_args()
+    # on its own, glint shows its title
+    args = parser.parse_args(sys.argv[1:] or (["show", "title"] if sys.stdout.isatty() else []))
 
     if args.command == "list":
         for name in names:
