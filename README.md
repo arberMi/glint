@@ -12,8 +12,10 @@ window is.
 | `glint show spin` | `glint show bmw` |
 | ![A towering cloud in evening light](docs/cloud.gif) | ![An ink plum tree growing and blooming](docs/blossom.gif) |
 | `glint show cloud` | `glint show blossom` |
-| ![A black cat watching a firefly](docs/cat.gif) | |
-| `glint show cat` | |
+| ![A black cat watching a firefly](docs/cat.gif) | ![An ink dragon flying as the background changes](docs/dragon.gif) |
+| `glint show cat` | `glint show dragon` |
+| ![Koi gathering in a lily pond](docs/koi.gif) | |
+| `glint show koi` | |
 
 ## Install
 
@@ -51,6 +53,22 @@ In [foot](https://codeberg.org/dnkl/foot), scenes open in a window of their own
 without padding, so the picture reaches the edges. Add `--here` to stay in the
 window you are in.
 
+### Play with the mouse
+
+Three scenes notice your mouse, in a terminal and as a live wallpaper:
+
+- `dragon` flies to it. Click, and the next background floods in from there:
+  paper, sunrise, moonlight, bamboo and waves.
+- `koi` swim to it and circle there. Click to startle them and change the pond:
+  lilies, autumn, night, shallows and ink.
+- `cat` watches a firefly that follows it. Click to repaint the wall.
+
+Leave the mouse alone for a while and the dragon goes back to rest, the
+koi drift apart, and the firefly flies off by itself.
+
+As a wallpaper, clicks count where the desktop is showing. On Hyprland, scenes
+follow the mouse over your windows too.
+
 ### Live wallpaper
 
 ```sh
@@ -61,7 +79,7 @@ glint wallpaper stop
 It covers your normal wallpaper without changing it. On Hyprland it pauses while
 a window is fullscreen, and on battery it draws at half speed.
 
-- `--fps 5` makes it lighter (the default is 10)
+- `--fps 5` makes it lighter (the default is 10); `--fps 20` makes `dragon` and `koi` smoother
 - `--font-size 8` adds detail, and work (the default is 11)
 - `--output eDP-1` picks one monitor (the default is all of them)
 - `glint wallpaper castle --speed 0.03` builds the castle over about 45 minutes
@@ -162,6 +180,9 @@ It already works with `wallpaper`, `record` and `--match` too.
 - `canvas.put(x, y, char, color, background)` draws one character. Colors are
   `(red, green, blue)` from 0 to 255. Leave out the background to keep the one
   already there. Drawing outside the canvas is fine; it is ignored.
+- `point(x, y)` and `click(x, y)` are optional. Add them to `Scene` to hear when
+  the mouse moves or its left button is pressed, in characters. They are called
+  between frames.
 - `RECORD = (seconds, speed)` is optional, and sets what `glint record` does by
   default.
 
@@ -175,6 +196,9 @@ It already works with `wallpaper`, `record` and `--match` too.
 | `Mask(w, h)` | fill polygons at 2x4 dots per character, for clean curved shapes |
 | `GLYPH_FOR_MASK[bits]` | the character that best fits a partly filled cell |
 | `two_tone(colors)` | fit eight dots of color into one character, for fine detail |
+| `Spread(w, h, cells)` | let a new background flow over the old one from a point |
+| `paint_rows(at, w, h)` | paint a detailed background from a function that colors each dot |
+| `brush`, `fill`, `settle` | draw loose strokes and shapes in dots, then put them on the canvas |
 | `NOISE`, `cloud(x, y, period)` | repeatable randomness; soft cloudy patches |
 
 ### Tips
@@ -190,7 +214,8 @@ It already works with `wallpaper`, `record` and `--match` too.
 - **Try small and huge windows**, like 80x24 and 220x60.
 
 Good ones to read: `boat.py` for polygons and layers, `castle.py` for things that
-change over time, `spin.py` for 3D, and `bmw.py` for a layout that adapts.
+change over time, `spin.py` for 3D, `bmw.py` for a layout that adapts,
+and `dragon.py` and `koi.py` for ones that react to the mouse.
 
 ## Credits
 

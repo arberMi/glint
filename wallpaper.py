@@ -106,3 +106,31 @@ def pace():
         except OSError:
             pass
     return 1
+
+
+_monitor = {"checked": 0, "box": None}
+
+
+def pointer():
+    """Where the mouse is on our monitor, from 0 to 1 each way, or None.
+
+    Asking Hyprland means scenes can follow it over other windows too.
+    """
+    now = time.monotonic()
+    try:
+        if now - _monitor["checked"] > 5:
+            _monitor["checked"], _monitor["box"] = now, None
+            for m in hyprland(b"monitors"):
+                if m["name"] == os.environ["GLINT_OUTPUT"]:
+                    w, h = m["width"] / m["scale"], m["height"] / m["scale"]
+                    if m["transform"] % 2:  # on its side
+                        w, h = h, w
+                    _monitor["box"] = m["x"], m["y"], w, h
+        if not _monitor["box"]:
+            return None
+        at = hyprland(b"cursorpos")
+        x, y, w, h = _monitor["box"]
+        x, y = (at["x"] - x) / w, (at["y"] - y) / h
+        return (x, y) if 0 <= x < 1 and 0 <= y < 1 else None
+    except (OSError, KeyError, ValueError):
+        return None  # not Hyprland: the terminal still reports it over the bare desktop

@@ -1,9 +1,9 @@
-"""A wide-eyed black cat and a firefly."""
+"""A wide-eyed black cat and a firefly. The firefly follows the mouse."""
 import math
 
-from engine import GLYPH_FOR_MASK, NOISE, Mask, mix, scale, smooth
+from engine import GLYPH_FOR_MASK, NOISE, Mask, Spread, mix, scale, smooth
 
-ABOUT = "a wide-eyed black cat, watching a firefly"
+ABOUT = "a wide-eyed black cat, watching a firefly you can lead with the mouse"
 RECORD = (26, 1)
 
 # Drawn in the units of the reference picture, 736 square. y 50..737 fills the height.
@@ -27,6 +27,8 @@ FUR, COLLAR_ID, MOON_ID, HOOK_ID, IRIS_ID, PUPIL_ID = 1, 2, 3, 4, 5, 6
 WALL, NIGHT = (109, 97, 130), (9, 8, 12)
 COLORS = {0: WALL, FUR: NIGHT, COLLAR_ID: (44, 30, 66), MOON_ID: (226, 220, 170), HOOK_ID: (250, 250, 250),
           IRIS_ID: (126, 192, 28), PUPIL_ID: (3, 3, 5)}
+WALLS = [WALL, (70, 104, 118), (150, 92, 88), (86, 112, 84), (62, 68, 112)]  # a click paints the next one
+BORED = 20  # seconds without the mouse moving until the firefly goes its own way
 GLOW = (255, 226, 110)
 
 CYCLE = 26  # seconds for one visit
@@ -86,14 +88,46 @@ class Scene:
         self.body = curve(BODY[:3])[:10] + BODY[3:5] + curve(BODY[5:])[:10] + [BODY[-1]]
         # what a cell looks like when one thing fills all of it
         self.full = {ident: [self.texture(ident, x, y) for y in range(h) for x in range(w)] for ident in COLORS}
+        self.wall = 0
+        self.back = Spread(w, h, self.full[0])
+        self.full[0] = self.back.cells
+        self.t, self.mouse, self.moved, self.led = 0, None, -1e9, 0
+        self.lead = None  # the firefly while it is being led
         self.stars = [i for i in range(w * h) if NOISE[(i * 193 + 7) % 4096] > .988]
 
     def place(self, p):
         return self.w + (p[0] - MIDDLE) * self.unit, self.h * 4 + (p[1] - BOTTOM) * self.unit
 
-    def texture(self, ident, x, y):
+    # the mouse ---------------------------------------------------------
+    def point(self, x, y):
+        self.mouse = (MIDDLE + (x * 2 + 1 - self.w) / self.unit, BOTTOM + (y * 4 + 2 - self.h * 4) / self.unit)
+        self.moved = self.t
+
+    def click(self, x, y):
+        self.wall = (self.wall + 1) % len(WALLS)
+        cells = [self.texture(0, cx, cy, WALLS[self.wall]) for cy in range(self.h) for cx in range(self.w)]
+        self.back.start(x, y, cells, self.wall, self.t, 1.2)
+
+    def follow(self, t, fly):
+        """Let the mouse lead the firefly, and hand it back when the mouse rests."""
+        dt = max(0, min(.25, t - self.t))
+        self.t = t
+        led = self.mouse and t - self.moved < BORED
+        self.led = min(1, self.led + dt * 1.6) if led else max(0, self.led - dt * .8)
+        if not self.led:
+            self.lead = None
+            return fly
+        away = fly or (-420, 330)
+        x, y = self.lead or away
+        k = 1 - math.exp(-dt * 7)
+        self.lead = x, y = x + (self.mouse[0] - x) * k, y + (self.mouse[1] - y) * k
+        k = smooth(self.led)
+        return (away[0] + (x - away[0]) * k + math.sin(t * 7) * 7 * k,
+                away[1] + (y - away[1]) * k + math.sin(t * 9.4) * 9 * k)
+
+    def texture(self, ident, x, y, color=None):
         n = NOISE[(x * 53 + y * 211) % 4096]
-        c = COLORS[ident]
+        c = color or COLORS[ident]
         if ident == 0:
             far = math.hypot((x / self.w - .5) * 1.2, y / self.h - .5)
             c = scale(c, 1.06 - .22 * far * far * 2)
@@ -173,9 +207,11 @@ class Scene:
         """Fill the mask with the cat at time t. Return the firefly."""
         visit, u = divmod(t, CYCLE)
         flip = visit % 2 == 1
-        fly = self.firefly(u, flip)
+        fly = self.follow(t, self.firefly(u, flip))
+        if self.led > .5:  # none of the things that go with its usual flight
+            u = 5.6 + t % 6.4 * .4
         # attention comes and goes smoothly
-        close = smooth((u - 4.6) / 1) * (1 - smooth((u - 20.5) / 1.2))
+        close = max(smooth((u - 4.6) / 1) * (1 - smooth((u - 20.5) / 1.2)), smooth(self.led))
         on_nose = smooth((u - LANDS + .8) / .8) * (1 - smooth((u - LEAVES) / .3))
         aim = max(-1, min(1, (fly[0] - 366) / 500)) * close if fly else 0
         startled = bump(u, LEAVES - .1, .55)
@@ -216,6 +252,7 @@ class Scene:
     # drawing -----------------------------------------------------------
     def draw(self, cv, t):
         fly = self.pose(t)
+        self.back.step(t)
         mask, w = self.mask, self.w
         i = 0
         for y in range(self.h):
@@ -239,7 +276,7 @@ class Scene:
         for i in self.stars:  # faint sparkles on the wall
             if not any(mask.cell(i % w, i // w)):
                 k = .5 + .5 * math.sin(t * 1.3 + i)
-                cv.ch[i], cv.fg[i] = ".+*"[int(k * 2.99)], mix(WALL, (206, 194, 226), .25 + .6 * k)
+                cv.ch[i], cv.fg[i] = ".+*"[int(k * 2.99)], mix(self.full[0][i][2], (206, 194, 226), .25 + .6 * k)
         if fly:
             self.draw_firefly(cv, fly, t)
 

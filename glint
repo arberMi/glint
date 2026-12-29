@@ -125,11 +125,11 @@ def main():
         record.record(module.Scene, args.scene, args.output, args.size, args.seconds or seconds, args.fps,
                       args.speed or speed, grade, args.font, round(args.font_size))
         return
-    pace = None
+    pace = pointer = None
     if os.environ.get("GLINT_OUTPUT"):  # running as the wallpaper
         import wallpaper
-        pace = wallpaper.pace
-    engine.play(module.Scene, args.fps, args.seconds, args.speed, grade, pace)
+        pace, pointer = wallpaper.pace, wallpaper.pointer
+    engine.play(module.Scene, args.fps, args.seconds, args.speed, grade, pace, pointer)
 
 
 if __name__ == "__main__":

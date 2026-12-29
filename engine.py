@@ -1,6 +1,8 @@
 """Terminal canvas, shape rasterizer and playback loop."""
+import math
 import os
 import random
+import re
 import select
 import shutil
 import signal
@@ -165,6 +167,117 @@ def line_cells(x0, y0, x1, y1):
             yield int(x0 + slope * max(0, min(dy, y + .5 - y0))), y, ch
 
 
+def paint_rows(at, w, h):
+    """Paint a background a row at a time, so it can be done between frames.
+
+    at(x, y) gives the color of a dot; there are 2 across and 4 down per character.
+    """
+    for y in range(h):
+        row = []
+        for x in range(w):
+            dots = [at(x * 2 + a, y * 4 + b) for b in range(4) for a in (0, 1)]
+            cell = two_tone(dots)
+            if not cell:
+                c = average(dots)
+                n = NOISE[(x * 71 + y * 389) % 4096]
+                cell = ".:'`-, "[int(n * 7)], scale(c, .94 if luma(c) > 120 else 1.25), c
+            row.append(cell)
+        yield row
+
+
+# Loose dots: {y * w + x: color}, with w and h counted in dots.
+
+def brush(dots, w, h, points, color):
+    """A brush stroke through (x, y, thickness)."""
+    for (x0, y0, r0), (x1, y1, r1) in zip(points, points[1:]):
+        n = max(1, int(max(abs(x1 - x0), abs(y1 - y0)) * 1.3))
+        for s in range(n + 1):
+            k = s / n
+            x, y, r = x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, (r0 + (r1 - r0) * k) / 2
+            left, top = math.floor(x - r + .5), math.floor(y - r + .5)
+            for py in range(max(0, top), min(h, max(top + 1, math.floor(y + r + .5)))):
+                for px in range(max(0, left), min(w, max(left + 1, math.floor(x + r + .5)))):
+                    dots[py * w + px] = color
+
+
+def fill(dots, w, h, points, color):
+    """Fill a polygon with a color, or with color(x, y)."""
+    edges = [(a, b) if a[1] < b[1] else (b, a) for a, b in zip(points, points[1:] + points[:1]) if a[1] != b[1]]
+    ys = [p[1] for p in points]
+    for y in range(max(0, int(min(ys))), min(h, int(max(ys)) + 1)):
+        xs = sorted(a[0] + (y + .5 - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+                    for a, b in edges if a[1] <= y + .5 < b[1])
+        for x0, x1 in zip(xs[::2], xs[1::2]):
+            for x in range(max(0, round(x0)), min(w, round(x1))):
+                dots[y * w + x] = color(x, y) if callable(color) else color
+
+
+def settle(canvas, dots):
+    """Draw loose dots onto the canvas, over what is there."""
+    cells = {}
+    for i, c in dots.items():
+        y, x = divmod(i, canvas.w * 2)
+        cells.setdefault((y >> 2) * canvas.w + (x >> 1), [None] * 8)[(y & 3) * 2 + (x & 1)] = c
+    for i, eight in cells.items():
+        inked = [c for c in eight if c]
+        if len(inked) < 8:
+            # the outline matters most: one color for the dots, one for behind
+            bits = 0
+            for c in eight:
+                bits = bits * 2 + (c is not None)
+            a, b = average(inked), canvas.bg[i]
+            if len(inked) > 4:
+                a, b, bits = b, a, 255 - bits
+            canvas.ch[i], canvas.fg[i], canvas.bg[i] = GLYPH_FOR_MASK[bits], a, b
+            continue
+        cell = two_tone(eight)
+        if not cell:
+            c = average(eight)
+            n = NOISE[(i * 31) % 4096]
+            cell = "%#&@"[int(n * 4)], scale(c, 1.18) if luma(c) < 150 else scale(c, .9), c
+        canvas.ch[i], canvas.fg[i], canvas.bg[i] = cell
+
+
+class Spread:
+    """A background that new ones flow over from a point, like ink into wet paper.
+
+    `cells` holds (char, color, background) for every cell, and `owner` the tag
+    of the background each one belongs to by now.
+    """
+
+    def __init__(self, w, h, cells, tag=0):
+        self.w, self.h = w, h
+        self.cells, self.owner = list(cells), [tag] * (w * h)
+        self.order = [0] * (w * h)  # so an older wave never paints over a newer one
+        self.waves, self.count = [], 0
+        self.ragged = [(cloud(i % w * 1.6, i // w * 1.6, 9999) - .47) * .36 for i in range(w * h)]
+
+    def start(self, x, y, cells, tag, t, seconds=1.6):
+        """Let `cells` flow out from cell (x, y), beginning at time t."""
+        reach = math.hypot(max(x, self.w - x), max(y, self.h - y) * 2) + 1
+        arrivals = []
+        for i in range(self.w * self.h):
+            cx, cy = i % self.w, i // self.w
+            far = math.hypot(cx - x, (cy - y) * 2) / reach
+            far += self.ragged[i] * min(1, far * 6)
+            arrivals.append((t + seconds * max(0, far) ** .8, i))
+        arrivals.sort(reverse=True)
+        self.count += 1
+        self.waves.append((arrivals, list(cells), tag, self.count))
+
+    def step(self, t):
+        """Move on to time t. Return the cells the edge has just reached."""
+        fresh = []
+        for arrivals, cells, tag, number in self.waves:
+            while arrivals and arrivals[-1][0] <= t:
+                i = arrivals.pop()[1]
+                if self.order[i] < number:
+                    self.order[i], self.owner[i], self.cells[i] = number, tag, cells[i]
+                    fresh.append(i)
+        self.waves = [wave for wave in self.waves if wave[0]]
+        return fresh
+
+
 def _sgr(kind, c, truecolor):
     r, g, b = (max(0, min(255, int(v))) & 0xFC for v in c)
     if truecolor:
@@ -203,10 +316,34 @@ def encode(canvas, previous, truecolor=True, grade=None):
     return "".join(out), cells
 
 
-def play(scene_class, fps, seconds=None, speed=1, grade=None, pace=None):
+_REPORT = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
+_PARTIAL = re.compile(rb"\x1b(\[<?[\d;]*)?$")
+
+
+def read_input(data):
+    """Split terminal input into (mouse events, keys, unfinished rest).
+
+    An event is ("point" or "click", x, y), in cells.
+    """
+    events = []
+    for button, x, y, end in _REPORT.findall(data):
+        button, x, y = int(button), int(x) - 1, int(y) - 1
+        events.append(("point", x, y))
+        if end == b"M" and button & 0b11100011 == 0:  # left button, pressed, not dragged or scrolled
+            events.append(("click", x, y))
+    keys = _REPORT.sub(b"", data)
+    partial = _PARTIAL.search(keys) if data != b"\x1b" else None  # that is the Esc key itself
+    if partial:
+        return events, keys[:partial.start()], partial[0]
+    return events, keys, b""
+
+
+def play(scene_class, fps, seconds=None, speed=1, grade=None, pace=None, pointer=None):
     """Run a scene in this terminal.
 
     pace, if given, is asked every other second for a frame rate factor; 0 pauses.
+    pointer, if given, is asked every frame where the mouse is, as fractions of
+    the width and height, or None. It sees the mouse where the terminal does not.
     """
     truecolor = os.environ.get("COLORTERM", "") in ("truecolor", "24bit")
     if not sys.stdout.isatty():  # piped: one plain still
@@ -232,13 +369,21 @@ def play(scene_class, fps, seconds=None, speed=1, grade=None, pace=None):
     # foot: a solid sea color for any pixels left over beside the character grid
     foot = os.environ.get("TERM", "").startswith("foot")
     size = scene = canvas = previous = None
+    mouse = hasattr(scene_class, "point") or hasattr(scene_class, "click")
+    rest, seen = b"", None
+
+    def tell(event, x, y):
+        if hasattr(scene, event):
+            getattr(scene, event)(x, y)
+
     try:
         if saved:
             tty.setcbreak(keys)
             mode = termios.tcgetattr(keys)
             mode[6][termios.VMIN] = 0  # never block: Ctrl+C can wake select with no key to read
             termios.tcsetattr(keys, termios.TCSANOW, mode)
-        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?7l" + "\x1b]11;[100]#0c2c3a\x1b\\" * foot)
+        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?7l" + "\x1b]11;[100]#0c2c3a\x1b\\" * foot
+                         + "\x1b[?1003h\x1b[?1006h" * mouse)
         start = last = time.monotonic()
         clock, checked, factor = 0, None, 1
         while seconds is None or time.monotonic() - start < seconds:
@@ -260,19 +405,35 @@ def play(scene_class, fps, seconds=None, speed=1, grade=None, pace=None):
                 size, previous = now, None
                 canvas, scene = Canvas(*size), scene_class(*size)
                 sys.stdout.write("\x1b[0m\x1b[2J")
+            if mouse and pointer:
+                spot = pointer()
+                if spot and seen and spot != seen:  # where it was at the start is not a move
+                    tell("point", spot[0] * size[0], spot[1] * size[1])
+                seen = spot or seen
             scene.draw(canvas, clock)
             text, previous = encode(canvas, previous, truecolor, grade)
             sys.stdout.write("\x1b[?2026h" + text + "\x1b[?2026l")
             sys.stdout.flush()
-            wait = max(0, 1 / (fps * factor) - (time.monotonic() - began))
+            due = began + 1 / (fps * factor)
             if keys is None:
-                time.sleep(wait)
-            elif select.select([keys], [], [], wait)[0] and os.read(keys, 32) in (b"q", b"Q", b"\x1b"):
+                time.sleep(max(0, due - time.monotonic()))
+                continue
+            quit_ = False
+            while not quit_ and select.select([keys], [], [], max(0, due - time.monotonic()))[0]:
+                data = os.read(keys, 4096)
+                if not data:  # the terminal is gone, or Ctrl+C woke select
+                    time.sleep(max(0, due - time.monotonic()))
+                    break
+                events, typed, rest = read_input(rest + data)
+                for event in events:
+                    tell(*event)
+                quit_ = typed in (b"q", b"Q", b"\x1b")
+            if quit_:
                 break
     except KeyboardInterrupt:
         pass
     finally:
-        sys.stdout.write("\x1b]111\x1b\\" * foot + "\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
+        sys.stdout.write("\x1b[?1006l\x1b[?1003l" * mouse + "\x1b]111\x1b\\" * foot + "\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
         if saved:
             termios.tcsetattr(keys, termios.TCSADRAIN, saved)
